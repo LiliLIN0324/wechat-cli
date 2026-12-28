@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>wechat-cli · 让微信 4.2 重新可查 — 演示</title>
+<meta name="description" content="命令行查询本地微信数据，专为 AI 集成设计。fork 版新增 WCDB 4.1+ XOR 混淆密钥扫描，实测微信 4.2.1.57 从 0/27 修复到 26/27。">
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121820;
+    --panel-2: #0f141b;
+    --line: #1e2833;
+    --text: #e6edf3;
+    --dim: #8b98a5;
+    --green: #07c160;
+    --green-soft: rgba(7, 193, 96, .12);
+    --amber: #f0b429;
+    --red: #f85149;
+    --blue: #58a6ff;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    --sans: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.6;
+  }
+
+  /* ---- deck scaffolding ---- */
+  #progress {
+    position: fixed; top: 0; left: 0; height: 3px; width: 0;
+    background: var(--green); z-index: 10; transition: width .25s ease;
+  }
+  #counter {
+    position: fixed; top: 18px; right: 56px; z-index: 10;
+    font-family: var(--mono); font-size: 13px; color: var(--dim);
+    letter-spacing: 2px;
+  }
+  #dots {
+    position: fixed; right: 22px; top: 50%; transform: translateY(-50%);
+    z-index: 10; display: flex; flex-direction: column; gap: 12px;
+  }
+  #dots a {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #2a3642; display: block; transition: all .2s;
+  }
+  #dots a:hover { background: var(--dim); }
+  #dots a.active { background: var(--green); transform: scale(1.35); }
+
+  main { height: 100vh; overflow-y: auto; scroll-snap-type: y mandatory; }
+  section {
+    min-height: 100vh; scroll-snap-align: start; scroll-snap-stop: always;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 64px 9vw 72px 7vw;
+    position: relative;
+  }
+  section .kicker {
+    font-family: var(--mono); font-size: 13px; letter-spacing: 3px;
+    color: var(--green); margin-bottom: 14px; text-transform: uppercase;
+  }
+  section h2 {
+    font-size: clamp(26px, 3.6vw, 44px); font-weight: 700;
+    margin-bottom: 26px; letter-spacing: .5px;
+  }
+  section p.lead { color: var(--dim); font-size: 16px; max-width: 860px; }
+  .hl { color: var(--green); }
+  .hl-r { color: var(--red); }
+  .hl-a { color: var(--amber); }
+  .hl-b { color: var(--blue); }
+
+  /* reveal on enter */
+  .rv { opacity: 0; transform: translateY(18px); transition: all .55s ease; }
+  section.on .rv { opacity: 1; transform: none; }
+  section.on .rv.d1 { transition-delay: .08s; }
+  section.on .rv.d2 { transition-delay: .18s; }
+  section.on .rv.d3 { transition-delay: .30s; }
+  section.on .rv.d4 { transition-delay: .42s; }
+
+  /* ---- cover ---- */
+  #s1 { align-items: flex-start; }
+  #s1 .logo-row { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  #s1 .logo {
+    width: 58px; height: 58px; border-radius: 16px; background: var(--green);
+    display: grid; place-items: center; font-size: 30px;
+  }
+  #s1 h1 {
+    font-size: clamp(44px, 6.5vw, 84px); font-weight: 800;
+    letter-spacing: -1px; line-height: 1.08;
+  }
+  #s1 .sub { font-size: clamp(16px, 2vw, 22px); color: var(--dim); margin: 14px 0 30px; }
+  .pillars { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 34px; }
+  .pill {
+    border: 1px solid var(--line); background: var(--panel);
+    border-radius: 999px; padding: 8px 18px; font-size: 14.5px; color: var(--text);
+  }
+  .pill b { color: var(--green); font-weight: 600; }
+  .cover-meta { font-family: var(--mono); font-size: 13.5px; color: var(--dim); }
+  .cover-meta a { color: var(--blue); text-decoration: none; }
+  .badge42 {
+    display: inline-block; margin-left: 10px; padding: 3px 12px; border-radius: 999px;
+    background: var(--green-soft); color: var(--green);
+    border: 1px solid rgba(7,193,96,.4); font-size: 12.5px; vertical-align: middle;
+  }
+
+  /* ---- terminal ---- */
+  .term {
+    background: #0a0e12; border: 1px solid var(--line); border-radius: 12px;
+    overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.45);
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.72;
+  }
+  .term .bar {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border-bottom: 1px solid var(--line);
+    padding: 9px 14px;
+  }
+  .term .bar i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .term .bar i:nth-child(1) { background: #ff5f57; }
+  .term .bar i:nth-child(2) { background: #febc2e; }
+  .term .bar i:nth-child(3) { background: #28c840; }
+  .term .bar span { margin-left: 8px; color: var(--dim); font-size: 12px; }
+  .term pre {
+    padding: 18px 20px; overflow-x: auto; color: #c9d4de;
+    max-height: 46vh;
+  }
+  .term .cmd { color: var(--text); font-weight: 600; }
+  .term .cmd::before { content: "$ "; color: var(--green); }
+  .term .ok { color: var(--green); }
+  .term .err { color: var(--red); }
+  .term .warn { color: var(--amber); }
+  .term .dim { color: #6e7d8d; }
+  .caret::after {
+    content: "▋"; color: var(--green); animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+  /* ---- principle steps ---- */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 8px; }
+  @media (max-width: 900px) { .steps { grid-template-columns: 1fr; } }
+  .step {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px;
+  }
+  .step .n {
+    font-family: var(--mono); color: var(--green); font-size: 13px;
+    letter-spacing: 2px; display: block; margin-bottom: 10px;
+  }
+  .step h3 { font-size: 17px; margin-bottom: 8px; }
+  .step p { font-size: 14px; color: var(--dim); }
+
+  /* ---- algorithm anatomy ---- */
+  .literal {
+    font-family: var(--mono); font-size: clamp(13px, 1.5vw, 18px);
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 26px 24px 18px; overflow-x: auto;
+    white-space: nowrap; margin-bottom: 10px;
+  }
+  .literal .q { color: var(--dim); }
+  .literal .key { color: var(--green); text-decoration: underline; text-decoration-color: rgba(7,193,96,.4); text-underline-offset: 6px; }
+  .literal .salt { color: var(--blue); text-decoration: underline; text-decoration-color: rgba(88,166,255,.4); text-underline-offset: 6px; }
+  .byte-ruler {
+    display: flex; gap: 0; font-family: var(--mono); font-size: 12px;
+    color: var(--dim); margin-bottom: 22px; white-space: nowrap;
+  }
+  .byte-ruler span { text-align: center; }
+  .byte-ruler .head { flex: 0 0 auto; }
+  .byte-ruler .seg1 { color: var(--green); }
+  .byte-ruler .seg2 { color: var(--blue); }
+  .maskbox {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; font-family: var(--mono); font-size: 12.5px;
+    color: var(--dim); margin-bottom: 22px; overflow-x: auto; white-space: nowrap;
+  }
+  .maskbox b { color: var(--amber); font-weight: 600; }
+  .flow { display: flex; flex-direction: column; gap: 10px; }
+  .flow .f {
+    display: flex; gap: 14px; align-items: baseline;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 18px; font-size: 15px;
+  }
+  .flow .f i {
+    font-style: normal; font-family: var(--mono); color: var(--green);
+    font-size: 13px; flex: 0 0 26px;
+  }
+  .flow .f small { color: var(--dim); }
+
+  /* ---- stats ---- */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 34px; }
+  @media (max-width: 900px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 20px 22px;
+  }
+  .stat .v { font-family: var(--mono); font-size: clamp(24px, 3vw, 40px); font-weight: 700; color: var(--green); }
+  .stat .v.red { color: var(--red); }
+  .stat .k { font-size: 13.5px; color: var(--dim); margin-top: 6px; }
+  .bars .row { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; font-size: 14px; }
+  .bars .lab { flex: 0 0 190px; color: var(--dim); }
+  .bars .track { flex: 1; height: 26px; background: var(--panel-2); border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+  .bars .fill { height: 100%; width: 0; transition: width 1s ease .3s; border-radius: 6px; }
+  section.on .bars .fill.bad { width: 0%; background: var(--red); }
+  section.on .bars .fill.good { width: 96.3%; background: var(--green); }
+  .bars .num { flex: 0 0 70px; font-family: var(--mono); }
+  .xcheck {
+    margin-top: 26px; border-left: 3px solid var(--green);
+    background: var(--green-soft); border-radius: 0 12px 12px 0;
+    padding: 14px 20px; font-size: 15px;
+  }
+
+  /* ---- demo grid ---- */
+  .demo-note { color: var(--dim); font-size: 13.5px; margin-top: 14px; }
+
+  /* ---- cheatsheet ---- */
+  table.cmd {
+    width: 100%; border-collapse: collapse; font-size: 14.5px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  }
+  table.cmd th {
+    text-align: left; padding: 12px 18px; background: var(--panel-2);
+    color: var(--dim); font-weight: 600; font-size: 13px; letter-spacing: 1px;
+  }
+  table.cmd td { padding: 11px 18px; border-top: 1px solid var(--line); }
+  table.cmd td:first-child { font-family: var(--mono); color: var(--green); white-space: nowrap; }
+  table.cmd td:last-child { color: var(--dim); }
+  .install {
+    margin-top: 24px; font-family: var(--mono); font-size: 14px;
+    background: #0a0e12; border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; color: #c9d4de; overflow-x: auto; white-space: pre;
+  }
+  .install .c { color: #6e7d8d; }
+
+  /* ---- end ---- */
+  #s8 .links { display: flex; flex-wrap: wrap; gap: 14px; margin: 26px 0; }
+  #s8 .links a {
+    color: var(--text); text-decoration: none; border: 1px solid var(--line);
+    background: var(--panel); border-radius: 12px; padding: 12px 20px; font-size: 14.5px;
+    transition: border-color .2s;
+  }
+  #s8 .links a:hover { border-color: var(--green); }
+  #s8 .links a b { color: var(--green); display: block; margin-bottom: 3px; }
+  .fineprint { color: var(--dim); font-size: 13px; max-width: 860px; }
+
+  /* help hint */
+  #hint {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    z-index: 10; color: #3d4b59; font-size: 12px; font-family: var(--mono);
+  }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div id="counter">01 / 08</div>
+<nav id="dots"></nav>
+<div id="hint">← → 方向键翻页</div>
+
+<main id="deck">
+
+  <!-- 1 · 封面 -->
+  <section id="s1">
+    <div class="logo-row rv">
+      <div class="logo">💬</div>
+      <span class="kicker" style="margin:0;">WECHAT-CLI · FORK EDITION</span>
+    </div>
+    <h1 class="rv d1">让微信 4.2<br>重新<span class="hl">可查、可搜、可导出</span></h1>
+    <p class="sub rv d2">命令行查询本地微信数据，专为 AI 集成设计 —— 聊天记录 · 联系人 · 会话 · 收藏 · 统计 · 导出</p>
+    <div class="pillars rv d3">
+      <span class="pill"><b>11 个命令</b>　JSON 输出</span>
+      <span class="pill"><b>全程本地</b>　数据不出机</span>
+      <span class="pill"><b>微信 4.2 已支持</b>　XOR 混淆扫描</span>
+      <span class="pill"><b>26/27</b>　真机实测</span>
+    </div>
+    <div class="cover-meta rv d4">
+      fork · <a href="https://github.com/LiliLIN0324/wechat-cli" target="_blank">LiliLIN0324/wechat-cli</a><span class="badge42">0/27 → 26/27</span><br>
+      上游 huohuoer/wechat-cli · Apache-2.0 · 本页所有数据均为真实实测（已脱敏）
+    </div>
+  </section>
+
+  <!-- 2 · 这是什么 -->
+  <section id="s2">
+    <div class="kicker rv">WHAT IT IS</div>
+    <h2 class="rv">微信不给导出聊天记录，<span class="hl">所以有了它</span></h2>
+    <p class="lead rv d1">微信把聊天数据存在本机的 <b>SQLCipher 加密 SQLite</b> 里，官方从未提供导出能力。
+    wechat-cli 在<b>你自己的电脑、你自己的账号</b>上完成解密与查询，全程只读、不联网：</p>
+    <div class="steps" style="margin-top:28px;">
+      <div class="step rv d2">
+        <span class="n">STEP 01 · INIT（一次性）</span>
+        <h3>提取密钥</h3>
+        <p>扫描正在运行的微信进程内存，找到数据库加密密钥，存到本机 <code>~/.wechat-cli/</code>。</p>
+      </div>
+      <div class="step rv d3">
+        <span class="n">STEP 02 · VERIFY</span>
+        <h3>HMAC-SHA512 验证</h3>
+        <p>每个候选密钥都要用数据库第一页的 HMAC 校验，错的密钥绝不可能被采信——零误报。</p>
+      </div>
+      <div class="step rv d4">
+        <span class="n">STEP 03 · QUERY（离线）</span>
+        <h3>即时解密查询</h3>
+        <p>此后所有命令离线只读运行，不再触碰微信进程。sessions / history / search / export …</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · 挑战 -->
+  <section id="s3">
+    <div class="kicker rv">THE PROBLEM</div>
+    <h2 class="rv">微信升级 4.2，<span class="hl-r">0/27 全军覆没</span></h2>
+    <div class="two-col">
+      <div class="term rv d2">
+        <div class="bar"><i></i><i></i><i></i><span>wechat-cli init · Windows · 微信 4.2.1.57（修复前）</span></div>
+<pre><span class="cmd">wechat-cli init</span>
+<span class="dim">找到 27 个数据库, 27 个不同的salt</span>
+[*] 扫描 PID=18584 (1250MB, 2790 区域)
+  [96.7%] <span class="err">0/27 salts matched</span>, <span class="err">0 hex patterns</span>
+
+扫描完成: 3.4s, 5 个进程
+结果: <span class="err">0/27 salts 找到密钥</span>
+[!] 未能从任何微信进程中提取到密钥</pre>
+      </div>
+      <div>
+        <p class="lead rv d3" style="margin-bottom:18px;">
+          扫描本身成功了——1.9 GB 内存全部读完，<b>但一条密钥模式都没匹配到</b>。</p>
+        <p class="lead rv d3" style="margin-bottom:18px;">
+          原因：上游工具 2026 年 4 月起停更，而 <b>WCDB 4.1+（微信 4.2.x）改了密钥的存放方式</b>——
+          不再以明文 <code>x'…'</code> 出现在内存里，而是做了一层 <span class="hl-a">XOR 混淆</span>，
+          正则永远扫不到。</p>
+        <p class="lead rv d4">
+          同期，活跃项目 wx-cli-again 在 11 月修复了同一问题（PR #13）。
+          我们把这套算法<b>移植进了本 fork 的 Python 实现</b>，三个平台同时受益。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 · 算法 -->
+  <section id="s4">
+    <div class="kicker rv">HOW THE FIX WORKS</div>
+    <h2 class="rv">拆解：<span class="hl-a">XOR 混淆</span>的密钥长什么样</h2>
+    <p class="lead rv d1">WCDB 缓存的 PRAGMA 密钥字面量共 <b>99 字节</b>，整体被一个 32 字节循环掩码逐字节 XOR：</p>
+    <div class="literal rv d2"><span class="q">x'</span><span class="key">0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</span><span class="salt">fedcba9876543210fedcba9876543210</span><span class="q">'</span></div>
+    <div class="byte-ruler rv d2">
+      <span class="head" style="width:2em;">x'<br>0-1</span>
+      <span class="seg1" style="width:34em;">← 64 hex · AES-256 密钥 (byte 2-65)</span>
+      <span class="seg2" style="width:17em;">← 32 hex · 数据库盐 (66-97)</span>
+      <span class="head" style="width:1em;">'<br>98</span>
+    </div>
+    <div class="maskbox rv d3">MASK = <b>d2 c7 44 24 58 02 00 00  00 48 89 44 24 50 48 8b
+45 00 48 84 4c 24 48 48  89 44 25 40 48 58 4c 24</b>　<i>（32 字节循环）</i></div>
+    <div class="flow rv d4">
+      <div class="f"><i>01</i><div><b>签名定位</b>　混淆后的前缀 2 字节 + 末尾 1 字节构成指纹，<code>bytes.find</code> C 速度扫 GB 级内存　<small>≈16k 候选/GB</small></div></div>
+      <div class="f"><i>02</i><div><b>整窗解码</b>　命中窗口逐字节 XOR 还原，96 个字符必须全部是合法 hex　<small>非法即弃，µs 级</small></div></div>
+      <div class="f"><i>03</i><div><b>HMAC 终审</b>　密钥+盐与数据库第一页做 HMAC-SHA512 校验，只有真密钥能通过　<small>零误报</small></div></div>
+    </div>
+    <p class="demo-note rv d4">改动收敛在 <code>wechat_cli/keys/common.py</code> 的共享扫描入口，Windows / Linux / macOS 三个平台扫描器同时生效。</p>
+  </section>
+
+  <!-- 5 · 结果 -->
+  <section id="s5">
+    <div class="kicker rv">VERIFIED · 真机实测</div>
+    <h2 class="rv">修复结果：<span class="hl">每一项都可复现</span></h2>
+    <div class="stats">
+      <div class="stat rv d1"><div class="v">26/27</div><div class="k">密钥提取（Windows · 微信 4.2.1.57）<br>唯一缺失为 36KB 迁移残留库，不影响聊天数据</div></div>
+      <div class="stat rv d2"><div class="v">11/11</div><div class="k">回归测试全过<br>混淆识别 · 大写 hex · 非法拒绝 · 假密钥不误收</div></div>
+      <div class="stat rv d3"><div class="v">26/26</div><div class="k">与 wx-cli-again 独立实现逐字节一致<br>交叉验证 · 0 差异</div></div>
+      <div class="stat rv d4"><div class="v">3.4s</div><div class="k">5 进程 1.9GB 内存扫描耗时<br>与修复前持平，无性能损失</div></div>
+    </div>
+    <div class="bars rv d3">
+      <div class="row"><span class="lab">修复前 · 明文正则</span><div class="track"><div class="fill bad"></div></div><span class="num hl-r">0/27</span></div>
+      <div class="row"><span class="lab">修复后 · XOR 扫描</span><div class="track"><div class="fill good"></div></div><span class="num hl">26/27</span></div>
+    </div>
+    <div class="xcheck rv d4">
+      <b>为什么可信：</b>两个独立实现（对方的 Rust、本 fork 的 Python）从同一块进程内存中各自提取，
+      26 个密钥<b>逐字节完全一致</b>——这是对算法正确性最强的交叉验证。
+    </div>
+  </section>
+
+  <!-- 6 · demo -->
+  <section id="s6">
+    <div class="kicker rv">LIVE DEMO</div>
+    <h2 class="rv">四条命令，<span class="hl">演示全流程</span></h2>
+    <div class="two-col">
+      <div class="term rv d1">
+        <div class="bar"><i></i><i></i><i></i><span>demo 1 · 提取密钥</span></div>
+<pre><span class="cmd">wechat-cli init</span>
+<span class="dim">找到 27 个数据库</span>
+  [FOUND] salt=3618d7…9132 (xor 混淆)
+    数据库: favorite\favorite_fts.db
+  <span class="dim">… ×26</span>
+结果: <span class="ok">26/27 salts 找到密钥</span>
+密钥保存到: ~/.wechat-cli/all_keys.json</pre>
+      </div>
+      <div class="term rv d2">
+        <div class="bar"><i></i><i></i><i></i><span>demo 2 · 查最近会话</span></div>
+<pre><span class="cmd">wechat-cli sessions --limit 3</span>
+<span class="dim">[</span>
+  { "chat": "某技术群", "is_group": true,
+    "unread": 4176, "msg_type": "文本",
+    "time": "12-28 16:39" },
+  { "chat": "张三", "is_group": false,
+    "unread": 0, "msg_type": "文本" }
+<span class="dim">]</span>　<span class="ok">← 离线即时返回</span></pre>
+      </div>
+      <div class="term rv d3">
+        <div class="bar"><i></i><i></i><i></i><span>demo 3 · 全局搜索</span></div>
+<pre><span class="cmd">wechat-cli search "排期" --type file</span>
+<span class="dim">按关键词 × 消息类型过滤所有聊天，
+命中文件消息给出 发送人 / 时间 / 文件名。</span>
+<span class="caret"></span></pre>
+      </div>
+      <div class="term rv d4">
+        <div class="bar"><i></i><i></i><i></i><span>demo 4 · 导出备份</span></div>
+<pre><span class="cmd">wechat-cli export "某项目群" \
+  --format markdown --output 纪要.md \
+  --start-time 2026-12-01</span>
+<span class="ok">✓ 导出完成</span> → 纪要.md
+<span class="dim">微信官方至今没有的能力。</span></pre>
+      </div>
+    </div>
+    <p class="demo-note rv d4">* 页面中的会话名、消息内容与密钥均为脱敏演示数据；真实实测的数字（26/27、11/11、26/26、3.4s）原样保留。</p>
+  </section>
+
+  <!-- 7 · 上手 -->
+  <section id="s7">
+    <div class="kicker rv">GET STARTED</div>
+    <h2 class="rv">一分钟上手</h2>
+    <div class="install rv d1"><span class="c"># 从源码安装（Windows 推荐；需 Python ≥ 3.10，微信需在运行执行 init）</span>
+git clone https://github.com/LiliLIN0324/wechat-cli.git
+cd wechat-cli
+pip install -e .
+wechat-cli init
+wechat-cli sessions</div>
+    <table class="cmd rv d2" style="margin-top:24px;">
+      <tr><th>命令</th><th>作用</th></tr>
+      <tr><td>wechat-cli sessions</td><td>最近会话列表</td></tr>
+      <tr><td>wechat-cli history "名称"</td><td>聊天记录，支持 --start-time / --end-time / --type / --limit</td></tr>
+      <tr><td>wechat-cli search "关键词"</td><td>全局搜索，--chat 指定群，--type file 只搜文件</td></tr>
+      <tr><td>wechat-cli export "名称"</td><td>导出 markdown / txt，可带时间范围</td></tr>
+      <tr><td>wechat-cli stats "名称"</td><td>发言排行 · 类型分布 · 24 小时活跃</td></tr>
+      <tr><td>wechat-cli members "群名"</td><td>群成员列表</td></tr>
+      <tr><td>wechat-cli contacts --query "名"</td><td>联系人搜索与详情</td></tr>
+      <tr><td>wechat-cli favorites</td><td>收藏夹检索</td></tr>
+      <tr><td>wechat-cli new-messages</td><td>增量新消息（适合定时任务 / AI 轮询）</td></tr>
+    </table>
+  </section>
+
+  <!-- 8 · 边界与致谢 -->
+  <section id="s8">
+    <div class="kicker rv">NOTES &amp; CREDITS</div>
+    <h2 class="rv">边界、红线<span class="hl">与致谢</span></h2>
+    <p class="lead rv d1" style="margin-bottom:6px;"><b style="color:var(--text)">能力边界</b>　文字 / 链接 / 文件名 / 统计可查；图片与语音内容不在数据库内，不在覆盖范围。</p>
+    <p class="lead rv d1" style="margin-bottom:22px;"><b style="color:var(--text)">使用红线</b>　仅限本人电脑、本人账号的数据查询。密钥文件等于全部聊天记录明文，严禁入库、外传；对他人设备使用属于侵犯隐私。</p>
+    <div class="links rv d2">
+      <a href="https://github.com/LiliLIN0324/wechat-cli" target="_blank"><b>本 fork →</b>github.com/LiliLIN0324/wechat-cli</a>
+      <a href="https://github.com/huohuoer/wechat-cli" target="_blank"><b>上游项目 →</b>github.com/huohuoer/wechat-cli</a>
+      <a href="https://github.com/jackwener/wx-cli-again" target="_blank"><b>算法参考 →</b>wx-cli-again · PR #13</a>
+    </div>
+    <p class="fineprint rv d3">
+      上游 wechat-cli 基于 wechat-decrypt，Apache-2.0。XOR 掩码常量与检测思路来自 wx-cli-again PR #13（Rust 实现），本仓库为其 Python 等价移植并扩展回归测试。
+      本项目仅供个人学习研究与本人数据管理使用，请遵守当地法律法规与微信用户协议。
+    </p>
+    <p class="fineprint rv d4" style="margin-top:18px;font-family:var(--mono);">演示页 · 2026-12-28 · fork commit <a style="color:var(--blue);text-decoration:none;" href="https://github.com/LiliLIN0324/wechat-cli/commit/eb58545" target="_blank">eb58545</a></p>
+  </section>
+
+</main>
+
+<script>
+  const deck = document.getElementById('deck');
+  const dots = document.getElementById('dots');
+  const counter = document.getElementById('counter');
+  const progress = document.getElementById('progress');
+  const sections = [...document.querySelectorAll('section')];
+
+  sections.forEach((s, i) => {
+    const a = document.createElement('a');
+    a.href = '#' + s.id;
+    dots.appendChild(a);
+  });
+  const dotEls = [...dots.children];
+
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      const idx = sections.indexOf(e.target);
+      e.target.classList.add('on');
+      dotEls.forEach((d, i) => d.classList.toggle('active', i === idx));
+      counter.textContent = String(idx + 1).padStart(2, '0') + ' / ' + String(sections.length).padStart(2, '0');
+      progress.style.width = ((idx + 1) / sections.length * 100) + '%';
+    });
+  }, { root: deck, threshold: 0.55 });
+  sections.forEach(s => io.observe(s));
+
+  const go = i => {
+    i = Math.max(0, Math.min(sections.length - 1, i));
+    sections[i].scrollIntoView({ behavior: 'smooth' });
+  };
+  const cur = () => {
+    const idx = sections.findIndex(s => {
+      const r = s.getBoundingClientRect();
+      return r.top <= innerHeight / 2 && r.bottom > innerHeight / 2;
+    });
+    return idx < 0 ? 0 : idx;
+  };
+  addEventListener('keydown', e => {
+    if (e.target.matches('input, textarea')) return;
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(cur() + 1); }
+    if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(cur() - 1); }
+    if (e.key === 'Home') { e.preventDefault(); go(0); }
+    if (e.key === 'End') { e.preventDefault(); go(sections.length - 1); }
+  });
+</script>
+</body>
+</html>
