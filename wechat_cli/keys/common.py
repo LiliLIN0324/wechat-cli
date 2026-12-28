@@ -15,6 +15,61 @@ PAGE_SZ = 4096
 KEY_SZ = 32
 SALT_SZ = 16
 
+# WCDB 4.1+（Linux 4.1.x / macOS 与 Windows 4.2.x 等）把缓存的
+# 99 字节 `x'<64hex key><32hex salt>'` 字面量用固定 32 字节循环掩码
+# 做 XOR 混淆，明文正则扫不到。掩码常量与 wx-cli-again PR #13 一致。
+WCDB_XOR_MASK = bytes([
+    0xd2, 0xc7, 0x44, 0x24, 0x58, 0x02, 0x00, 0x00,
+    0x00, 0x48, 0x89, 0x44, 0x24, 0x50, 0x48, 0x8b,
+    0x45, 0x00, 0x48, 0x84, 0x4c, 0x24, 0x48, 0x48,
+    0x89, 0x44, 0x25, 0x40, 0x48, 0x58, 0x4c, 0x24,
+])
+XHEX_LEN = KEY_SZ * 2 + SALT_SZ * 2   # 96 个 hex 字符
+XHEX_PATTERN_LEN = XHEX_LEN + 3       # x' + hex + ' = 99 字节
+_XOR_PREFIX = bytes((ord("x") ^ WCDB_XOR_MASK[0], ord("'") ^ WCDB_XOR_MASK[1]))
+_XOR_SUFFIX = ord("'") ^ WCDB_XOR_MASK[(XHEX_PATTERN_LEN - 1) % 32]
+_HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
+
+
+def _decode_xor_xhex(window):
+    """解码 XOR 混淆的 `x'<96hex>'` 99 字节窗口。
+
+    返回 96 位 hex 字符串；任一字符解码后不是 hex 则返回 None。
+    """
+    body = window[2:-1]
+    out = bytearray(len(body))
+    for j, c in enumerate(body):
+        p = c ^ WCDB_XOR_MASK[(2 + j) % 32]
+        if p not in _HEX_DIGITS:
+            return None
+        out[j] = p
+    return out.decode("ascii")
+
+
+def scan_xor_xhex(data):
+    """在缓冲区里找 XOR 混淆形态的 `x'<96hex>'` 字面量。
+
+    返回 [(hex96_str, offset), ...]，offset 是相对 data 起始的偏移。
+    用混淆后的 2 字节前缀签名定位（bytes.find 是 C 速度），
+    命中后才做 96 字节的解码校验，GB 级内存也扫得动。
+    """
+    found = []
+    plen = XHEX_PATTERN_LEN
+    size = len(data)
+    start = 0
+    while True:
+        pos = data.find(_XOR_PREFIX, start)
+        if pos == -1:
+            break
+        start = pos + 1
+        end = pos + plen
+        if end <= size and data[end - 1] == _XOR_SUFFIX:
+            hex_str = _decode_xor_xhex(data[pos:end])
+            if hex_str is not None:
+                found.append((hex_str, pos))
+                start = end
+    return found
+
 
 def verify_enc_key(enc_key, db_page1):
     """通过 HMAC-SHA512 校验 page 1 验证 enc_key 是否正确。"""
@@ -114,6 +169,26 @@ def scan_memory_for_keys(data, hex_re, db_files, salt_to_dbs, key_map,
                         print_fn(f"    PID={pid} 地址: 0x{addr:016X}")
                         print_fn(f"    数据库: {', '.join(dbs)}")
                         break
+
+    # WCDB 4.1+ 的 XOR 混淆形态，明文正则扫不到，单独扫一遍
+    for hex_str, offset in scan_xor_xhex(data):
+        matches += 1
+        addr = base_addr + offset
+        enc_key_hex = hex_str[:KEY_SZ * 2]
+        salt_hex = hex_str[KEY_SZ * 2:]
+        if salt_hex not in remaining_salts:
+            continue
+        enc_key = bytes.fromhex(enc_key_hex)
+        for rel, path, sz, s, page1 in db_files:
+            if s == salt_hex and verify_enc_key(enc_key, page1):
+                key_map[salt_hex] = enc_key_hex
+                remaining_salts.discard(salt_hex)
+                dbs = salt_to_dbs[salt_hex]
+                print_fn(f"\n  [FOUND] salt={salt_hex} (xor 混淆)")
+                print_fn(f"    enc_key={enc_key_hex}")
+                print_fn(f"    PID={pid} 地址: 0x{addr:016X}")
+                print_fn(f"    数据库: {', '.join(dbs)}")
+                break
 
     return matches
 
